@@ -1,0 +1,30 @@
+{
+  "name": "@angel-engine/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "angel-engine sidecar: oar + tRPC over JSONL stdio, compiled with bun build --compile",
+  "exports": {
+    ".": {
+      "types": "./src/app-router.ts"
+    }
+  },
+  "scripts": {
+    "build": "bun build --compile --minify --sourcemap src/main.ts --outfile dist/angel-server",
+    "dev": "bun src/main.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "gen:protocol": "bun scripts/gen-protocol.ts",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@botiverse/oar": "0.142.0",
+    "@trpc/server": "11.35.2",
+    "zod": "4.6.7",
+    "@angel-engine/view": "workspace:*"
+  },
+  "devDependencies": {
+    "@trpc/client": "11.35.2",
+    "@types/bun": "1.4.5",
+    "typescript": "5.9.3"
+  }
+}

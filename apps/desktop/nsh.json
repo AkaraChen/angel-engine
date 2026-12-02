@@ -1,0 +1,11 @@
+{
+  "name": "desktop",
+  "id": "com.example.desktop",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "angel-native": {
+      "path": "ext/angel-native"
+    }
+  }
+}
