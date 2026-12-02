@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "angel-native",
+      "version": "0.1.0",
+      "path": "ext/angel-native",
+      "module": "angel-native"
+    }
+  ]
+}

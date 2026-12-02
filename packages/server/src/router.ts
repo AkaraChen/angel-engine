@@ -1,5 +1,5 @@
 import { initTRPC } from "@trpc/server";
-import { PROTOCOL_HASH } from "./protocol.gen.ts";
+import { PROTOCOL_HASH } from "./protocol.gen";
 import {
   handshakeInput,
   projectOpenInput,
@@ -12,8 +12,8 @@ import {
   settingKey,
   settingSetInput,
   withdrawInput,
-} from "./schemas.ts";
-import type { Services } from "./services.ts";
+} from "./schemas";
+import type { Services } from "./services";
 
 const t = initTRPC.context<Services>().create();
 

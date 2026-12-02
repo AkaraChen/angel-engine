@@ -5,11 +5,11 @@
  */
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { AppServices } from "./app-services.ts";
-import { appRouter } from "./router.ts";
-import { createRegistry } from "./runtimes.ts";
-import { serveStdio } from "./stdio-server.ts";
-import { LineSplitter } from "./wire.ts";
+import { AppServices } from "./app-services";
+import { appRouter } from "./router";
+import { createRegistry } from "./runtimes";
+import { serveStdio } from "./stdio-server";
+import { LineSplitter } from "./wire";
 
 // stdout is the protocol channel: nothing else may write to it.
 const toStderr = (...args: unknown[]) => process.stderr.write(`${args.map(String).join(" ")}\n`);

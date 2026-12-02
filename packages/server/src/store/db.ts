@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { basename } from "node:path";
-import type { ProjectRow, SessionRow } from "../services.ts";
+import type { ProjectRow, SessionRow } from "../services";
 
 type Binding = string | number | null;
 const bindings = (row: object) => ({ ...row }) as Record<string, Binding>;

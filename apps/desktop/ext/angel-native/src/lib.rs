@@ -85,6 +85,8 @@ impl Sidecar {
             .arg("--data-dir")
             .arg(&data_dir)
             .args(&args)
+            // Extra arguments for development and tests (`--scripted-runtime`).
+            .args(std::env::var("ANGEL_SERVER_ARGS").unwrap_or_default().split_whitespace())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
@@ -156,7 +158,7 @@ impl Sidecar {
         self.stdin = None;
         let child = self.child.get_mut().ok().and_then(Option::take);
         if let Some(mut child) = child {
-            for _ in 0..50 {
+            for _ in 0..8 {
                 if let Ok(Some(_)) = child.try_wait() {
                     return;
                 }

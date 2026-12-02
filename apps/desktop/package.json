@@ -6,9 +6,9 @@
   "description": "angel-engine desktop app (NSH, mixed template): TSX UI + ext/angel-native (spawns the sidecar)",
   "scripts": {
     "check": "nsh check",
-    "test": "nsh test",
-    "dev": "nsh run",
-    "web": "nsh run --target web"
+    "test": "sh scripts/ui-test.sh",
+    "e2e:claude": "sh scripts/e2e-claude.sh",
+    "dev": "nsh run"
   },
   "dependencies": {
     "@botiverse/oar": "0.142.0",

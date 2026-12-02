@@ -6,7 +6,7 @@ import {
   type AnyTRPCRouter,
   type inferRouterContext,
 } from "@trpc/server";
-import { decodeClientLine, encodeLine, type ProcedureKind, type ServerMessage } from "./wire.ts";
+import { decodeClientLine, encodeLine, type ProcedureKind, type ServerMessage } from "./wire";
 
 export interface ServeStdioOptions<TRouter extends AnyTRPCRouter> {
   readonly router: TRouter;

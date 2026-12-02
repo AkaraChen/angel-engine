@@ -20,10 +20,10 @@ import type {
   Services,
   SessionRow,
   SessionStreamItem,
-} from "./services.ts";
-import { AttachmentStore } from "./store/attachments.ts";
-import { AppDb } from "./store/db.ts";
-import { SessionJournal, type JournalWriter } from "./store/journal.ts";
+} from "./services";
+import { AttachmentStore } from "./store/attachments";
+import { AppDb } from "./store/db";
+import { SessionJournal, type JournalWriter } from "./store/journal";
 
 export interface AppServicesOptions {
   readonly dataDir: string;

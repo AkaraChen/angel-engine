@@ -1,11 +1,23 @@
 {
-  "name": "desktop",
-  "id": "com.example.desktop",
+  "name": "angel-engine",
+  "id": "dev.angel-engine.desktop",
   "version": "1.0.0",
   "build": 1,
   "dependencies": {
     "angel-native": {
       "path": "ext/angel-native"
     }
+  },
+  "capabilities": {
+    "process": {
+      "env": [
+        "ANGEL_E2E_AGENT",
+        "ANGEL_E2E_MODEL",
+        "ANGEL_E2E_CWD",
+        "ANGEL_E2E_PROMPT",
+        "ANGEL_E2E_SHOTS"
+      ]
+    },
+    "statusBar": true
   }
 }
