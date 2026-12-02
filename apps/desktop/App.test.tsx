@@ -84,6 +84,8 @@ test("模型浮层开关与更多 agent 切换", async () => {
   await app.waitFor("id:more-agents-list", { timeout: 5_000 });
   await app.waitFor("id:agent:scripted", { timeout: 10_000 });
   expect(app.shows("id:agent:scripted")).toBe(true);
+  // No made-up model names: a runtime without a model list says why.
+  expect(app.texts().join("\n")).not.toContain("GPT-6-Luna");
   const moreTexts = app.texts().join("\n");
   expect(moreTexts).toContain("OpenCode");
   expect(moreTexts).toContain("Kimi Code");
@@ -177,3 +179,33 @@ test("390 窄屏抽屉与浅色深色切换", async () => {
   await app.press("id:theme-toggle");
   await app.waitFor("id:theme-toggle", { timeout: 5_000 });
 }, 60_000);
+
+test("⌘K 搜索走 session.search：命中第二轮输入（不在标题里），点开会话", async () => {
+  if (env("ANGEL_E2E_AGENT", "scripted") !== "scripted") return;
+  const app = await open("./App.tsx", { width: 1440, height: 900 });
+  await selectAgentAndCwd(app, "scripted", "", env("ANGEL_E2E_CWD", "/tmp"));
+
+  await app.type("id:composer", "first turn for search");
+  await app.press("id:send");
+  await app.waitFor("id:turn-meta", { timeout: 30_000 });
+  await app.type("id:composer", "zebra-needle only in the second input");
+  await app.press("id:send");
+  await app.waitFor("text:zebra-needle only in the second input", { timeout: 30_000 });
+  await app.waitFor("id:abort", { state: "gone", timeout: 30_000 });
+
+  await app.press("id:new-session");
+  await app.waitFor("id:empty-greeting", { timeout: 5_000 });
+  await app.press("id:sidebar-search");
+  await app.waitFor("id:search-dialog", { timeout: 5_000 });
+  await app.type("id:search-input", "zebra-needle");
+  await app.waitFor("id:search-snippet", { timeout: 10_000 });
+  expect(app.texts().join("\n")).toContain("zebra-needle only in the second input");
+  expect(app.count("id:search-hit")).toBe(1);
+  await app.press("id:search-hit");
+  await app.waitFor("id:search-dialog", { state: "gone", timeout: 5_000 });
+  await app.waitFor("text:first turn for search", { timeout: 10_000 });
+
+  await app.press("id:sidebar-search");
+  await app.type("id:search-input", "no-such-thing-anywhere");
+  await app.waitFor("text:没有匹配的会话", { timeout: 10_000 });
+}, 120_000);

@@ -4,7 +4,8 @@
  */
 import { Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { editQueueEntry, queue, sendQueueEntryNow, withdrawQueueEntry } from "../store";
+import { Tooltip } from "nsh/base";
+import { editQueueEntry, queue, queueEntryActions, sendQueueEntryNow, withdrawQueueEntry } from "../store";
 
 export function QueueTray() {
   return (
@@ -33,24 +34,36 @@ export function QueueTray() {
                 </View>
               </If>
               <Text class="flex-1 text-[12.5px] text-ink line-clamp-1">{entry().text}</Text>
-              <View class="flex-row items-center gap-[2px]">
+              <View
+                class="flex-row items-center gap-[2px]"
+                tooltip={
+                  queueEntryActions(entry()).reason ? (
+                    <Tooltip class="rounded-[6px] bg-tooltip-bg px-2 py-1 shadow-overlay">
+                      <Text class="text-[11.5px] text-tooltip-fg">{queueEntryActions(entry()).reason ?? ""}</Text>
+                    </Tooltip>
+                  ) : undefined
+                }
+              >
                 <Button
                   testID={`queue-edit:${idx()}`}
-                  class="h-[24px] px-2 rounded-[6px] items-center justify-center hover:bg-hover-2"
+                  disabled={!queueEntryActions(entry()).withdrawable}
+                  class="h-[24px] px-2 rounded-[6px] items-center justify-center hover:bg-hover-2 disabled:opacity-40"
                   onPress={() => void editQueueEntry(entry())}
                 >
                   <Text class="text-[11.5px] font-medium text-ink-2">编辑</Text>
                 </Button>
                 <Button
                   testID={`queue-send-now:${idx()}`}
-                  class="h-[24px] px-2 rounded-[6px] items-center justify-center hover:bg-hover-2"
+                  disabled={!queueEntryActions(entry()).withdrawable}
+                  class="h-[24px] px-2 rounded-[6px] items-center justify-center hover:bg-hover-2 disabled:opacity-40"
                   onPress={() => void sendQueueEntryNow(entry())}
                 >
                   <Text class="text-[11.5px] font-medium text-ink-2">立即发送</Text>
                 </Button>
                 <Button
                   testID={`queue-withdraw:${idx()}`}
-                  class="h-[24px] px-2 rounded-[6px] items-center justify-center hover:bg-hover-2"
+                  disabled={!queueEntryActions(entry()).withdrawable}
+                  class="h-[24px] px-2 rounded-[6px] items-center justify-center hover:bg-hover-2 disabled:opacity-40"
                   onPress={() => void withdrawQueueEntry(entry())}
                 >
                   <Text class="text-[11.5px] font-medium text-ink-2">撤回</Text>

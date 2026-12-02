@@ -1,6 +1,6 @@
 /**
  * Empty / New Chat screen matching the reference gist:
- * centered serif greeting `晚上好，Eric`, floating composer card with
+ * centered serif greeting by the local hour (`早上好` / `下午好` / `晚上好`; no made-up name), floating composer card with
  * placeholder `今天想做点什么？`, attachment toggle, project selector,
  * agent+model selector, and terracotta send button.
  */
@@ -20,6 +20,13 @@ import {
 import { Icon } from "./Icons";
 import { ModelPopover } from "./ModelPopover";
 import { ProjectPopover } from "./ProjectPopover";
+
+/** The greeting of the local hour. The app knows no user name, so it shows none. */
+export function greetingFor(hour: number): string {
+  if (hour >= 5 && hour < 12) return "早上好";
+  if (hour >= 12 && hour < 18) return "下午好";
+  return "晚上好";
+}
 
 export function EmptyState() {
   const attachOpen = signal(false);
@@ -44,7 +51,7 @@ export function EmptyState() {
           class="text-[32px] leading-[1.2] text-ink text-center"
           style={{ fontFamily: token("font-serif") as string }}
         >
-          晚上好，Eric
+          {greetingFor(new Date().getHours())}
         </Text>
 
         <View

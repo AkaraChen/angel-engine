@@ -277,6 +277,7 @@ export function ToolCard(props: { runtime: string; part: ToolPart; turnDiff: str
             }
           >
             <Button
+              testID={card().result === "failed" ? "cmd-head:failed" : card().running ? "cmd-head:running" : "cmd-head:ok"}
               class={
                 open()
                   ? "flex-row items-center gap-2 h-[36px] pl-3 pr-2.5 bg-surface border-b border-line"
@@ -306,6 +307,7 @@ export function ToolCard(props: { runtime: string; part: ToolPart; turnDiff: str
             content={<DiffBody card={card()} fallback={props.turnDiff} />}
           >
             <Button
+              testID="edit-head"
               class={
                 open()
                   ? "flex-row items-center gap-2 h-[36px] pl-3 pr-2.5 bg-surface border-b border-line"

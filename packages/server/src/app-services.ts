@@ -14,11 +14,13 @@ import {
 } from "@botiverse/oar";
 import { TRPCError } from "@trpc/server";
 import type {
+  DeliverOutcome,
   InputOptions,
   OpenedSession,
   RuntimeSummary,
   Services,
   SessionRow,
+  SessionSearchHit,
   SessionStreamItem,
 } from "./services";
 import { AttachmentStore } from "./store/attachments";
@@ -79,6 +81,17 @@ function inputTextOf(record: RawEvent): string | undefined {
 function rootTurnEnded(record: RawEvent): boolean {
   if (record.kind !== "frame" || record.agentPath.length > 0) return false;
   return eventsOf(record).some((event) => event.kind === "turn_ended");
+}
+
+/** A line of `text` around `at`, for a search hit. */
+export function snippetAround(text: string, at: number, length: number, radius = 40): string {
+  const flat = text.replace(/\s+/g, " ");
+  // Whitespace runs collapse: find the match again in the flattened text.
+  const needle = text.slice(at, at + length).replace(/\s+/g, " ").toLowerCase();
+  const index = Math.max(0, flat.toLowerCase().indexOf(needle));
+  const start = Math.max(0, index - radius);
+  const end = Math.min(flat.length, index + needle.length + radius);
+  return `${start > 0 ? "…" : ""}${flat.slice(start, end).trim()}${end < flat.length ? "…" : ""}`;
 }
 
 export function titleFrom(text: string): string {
@@ -306,6 +319,8 @@ export class AppServices implements Services {
   readonly sessions: Services["sessions"] = {
     list: (projectId) => this.#db.listSessions(projectId),
 
+    search: (query, limit = 30) => this.#search(query, limit),
+
     create: async ({ runtime: runtimeId, cwd, model }) => {
       if (!existsSync(cwd)) throw new TRPCError({ code: "BAD_REQUEST", message: `${cwd} does not exist` });
       const runtime = this.#runtime(runtimeId);
@@ -353,6 +368,32 @@ export class AppServices implements Services {
       return live.session.queue(text, this.#inputOptions(options));
     },
 
+    deliver: async (id, text, options): Promise<DeliverOutcome> => {
+      const live = await this.#ensureLive(id);
+      const result = await live.session.deliver(text, {
+        ...this.#inputOptions(options),
+        ...(options.when ? { when: options.when } : {}),
+      });
+      return result.landed === "rejected"
+        ? { landed: "rejected", inputId: result.inputId, code: result.code, reason: result.reason }
+        : { landed: result.landed, inputId: result.inputId };
+    },
+
+    setModel: async (id, model) => {
+      const row = this.#db.session(id) ?? notFound(`no session ${id}`);
+      const live = this.#live.get(id);
+      if (live) {
+        if (live.session.status().value.kind === "running") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "a turn is running: switch the model after it ends" });
+        }
+        // Disposed while still attached: its release/exit records land in this open's journal.
+        await live.session.dispose();
+        this.#release(id);
+      }
+      this.#db.updateSession(row.id, { model });
+      return this.#opened(await this.#ensureLive(id, model ?? undefined));
+    },
+
     withdraw: async (id, inputId): Promise<ControlOutcome> => {
       const live = this.#live.get(id) ?? notFound(`session ${id} is not open`);
       if (!live.session.withdraw) {
@@ -368,6 +409,43 @@ export class AppServices implements Services {
 
     events: (id, signal) => this.#events(id, signal),
   };
+
+  #search(query: string, limit: number): SessionSearchHit[] {
+    const q = query.trim().toLowerCase();
+    const rows = this.#db.listSessions();
+    if (!q) return rows.slice(0, limit).map((session) => ({ session, match: "title", snippet: null }));
+    const projects = new Map(this.#db.listProjects().map((p) => [p.id, p]));
+    const hits: SessionSearchHit[] = [];
+    for (const session of rows) {
+      if (hits.length >= limit) break;
+      const project = projects.get(session.projectId);
+      if ((session.title ?? "").toLowerCase().includes(q)) {
+        hits.push({ session, match: "title", snippet: null });
+      } else if (project && `${project.name} ${project.path}`.toLowerCase().includes(q)) {
+        hits.push({ session, match: "project", snippet: null });
+      } else if (`${session.runtime} ${session.model ?? ""}`.toLowerCase().includes(q)) {
+        hits.push({ session, match: "runtime", snippet: null });
+      } else {
+        const snippet = this.#searchInputs(session.id, q);
+        if (snippet !== null) hits.push({ session, match: "content", snippet });
+      }
+    }
+    return hits;
+  }
+
+  /** The first input sent in session `id` that contains `q`, as a snippet. */
+  #searchInputs(id: string, q: string): string | null {
+    const journal = this.journal(id);
+    for (const openN of journal.opens()) {
+      for (const record of journal.read(openN)) {
+        const text = inputTextOf(record);
+        if (text === undefined) continue;
+        const at = text.toLowerCase().indexOf(q);
+        if (at >= 0) return snippetAround(text, at, q.length);
+      }
+    }
+    return null;
+  }
 
   async *#events(id: string, signal: AbortSignal | undefined): AsyncGenerator<SessionStreamItem, void, undefined> {
     if (!this.#db.session(id)) notFound(`no session ${id}`);

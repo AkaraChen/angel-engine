@@ -19,6 +19,7 @@ export type RuntimeSummary = Outputs["runtime"]["list"][number];
 export type ProjectRow = Outputs["project"]["list"][number];
 export type SessionRow = Outputs["session"]["list"][number];
 export type OpenedSession = Outputs["session"]["create"];
+export type SearchHit = Outputs["session"]["search"][number];
 
 export type Status =
   | { readonly kind: "connecting" }
@@ -61,6 +62,9 @@ const dismissedQueueKeys = signal<string[]>([]);
 const sidebarOpen = signal(false);
 const searchOpen = signal(false);
 const searchQuery = signal("");
+/** `session.search` for the current query: the sidecar searches titles, projects and the inputs sent. */
+const searchHits = signal<SearchHit[]>([]);
+const searching = signal(false);
 const settingsOpen = signal(false);
 const openModelMenu = signal<ModelMenuAnchor | null>(null);
 const projectMenuOpen = signal(false);
@@ -124,6 +128,8 @@ export const isDark = () => colorScheme() === "dark";
 export const isSidebarOpen = () => sidebarOpen();
 export const isSearchOpen = () => searchOpen();
 export const currentSearchQuery = () => searchQuery();
+export const searchResults = () => searchHits();
+export const isSearching = () => searching();
 export const isSettingsOpen = () => settingsOpen();
 export const activeModelMenu = () => openModelMenu();
 export const isModelMenuOpen = () => openModelMenu() !== null;
@@ -339,11 +345,36 @@ export function setSidebarOpen(open: boolean) {
 
 export function setSearchOpen(open: boolean) {
   searchOpen.set(open);
-  if (!open) searchQuery.set("");
+  if (!open) {
+    searchQuery.set("");
+    searchHits.set([]);
+  } else {
+    void runSearch("");
+  }
+}
+
+let searchToken = 0;
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Asks the sidecar (`session.search`); a later query wins over an earlier answer. */
+export async function runSearch(q: string) {
+  const token = ++searchToken;
+  if (!connection) return;
+  searching.set(true);
+  try {
+    const hits = await client().session.search.query({ query: q.trim(), limit: 30 });
+    if (token === searchToken) searchHits.set(hits);
+  } catch (e) {
+    if (token === searchToken) report(e);
+  } finally {
+    if (token === searchToken) searching.set(false);
+  }
 }
 
 export function setSearchQuery(q: string) {
   searchQuery.set(q);
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => void runSearch(q), 120);
 }
 
 export function setSettingsOpen(open: boolean) {
@@ -422,10 +453,35 @@ export async function selectModel(id: string | null) {
 }
 
 export async function selectRuntimeAndModel(rId: string, mId: string | null) {
+  const session = currentSession();
+  if (session && session.runtime !== rId) {
+    // A session keeps its runtime: another agent is a new session (created on the first send).
+    enterNewChat();
+  }
   if (runtimeId() !== rId) {
     await selectRuntime(rId);
   }
   await selectModel(mId);
+  const now = currentSession();
+  if (now && now.runtime === rId && (now.model ?? null) !== mId) await switchSessionModel(now.id, mId);
+}
+
+/** `session.setModel`: the sidecar reopens the (idle) session on the model, resuming it natively. */
+export async function switchSessionModel(sessionId: string, model: string | null) {
+  if (isRunning()) {
+    report("本回合进行中，结束后再切换模型");
+    return;
+  }
+  pending.set(true);
+  try {
+    const reopened = await client().session.setModel.mutate({ sessionId, model });
+    if (currentId() === sessionId) opened.set(reopened);
+    await refreshSessions();
+  } catch (e) {
+    report(e);
+  } finally {
+    pending.set(false);
+  }
 }
 
 export function setWorkingDirectory(path: string) {
@@ -688,45 +744,74 @@ export function restoreToComposer(entry: QueueEntry) {
   attachments.set(entry.images.map((image) => image.path));
 }
 
+/**
+ * What the queue tray can do with an entry, by what is true of it (never a runtime's name):
+ * - `held` with `withdraw`: oar holds it, so it can be taken back (edit, withdraw, send now = withdraw + deliver);
+ * - `unsent`: it never reached the runtime (dropped, or held by a process that is gone): it is only history here;
+ * - otherwise the runtime already has it and nothing can take it back.
+ */
+export function queueEntryActions(entry: QueueEntry): { withdrawable: boolean; reason: string | null } {
+  if (entry.unsent) return { withdrawable: true, reason: null };
+  if (entry.held && controls().withdraw && entry.inputId) return { withdrawable: true, reason: null };
+  return { withdrawable: false, reason: "该 agent 已接收这条消息，无法撤回" };
+}
+
+/** Takes the entry back: `session.withdraw` when oar holds it; an unsent one only leaves the list. */
+async function takeBack(entry: QueueEntry): Promise<boolean> {
+  if (entry.unsent) {
+    dismissedQueueKeys.update((prev) => [...prev, entry.key]);
+    return true;
+  }
+  if (entry.held && controls().withdraw && entry.inputId) {
+    const id = currentId();
+    if (!id) return false;
+    try {
+      const outcome = await client().session.withdraw.mutate({ sessionId: id, inputId: entry.inputId });
+      if (outcome.kind === "rejected") {
+        report(`withdraw rejected (${outcome.code}): ${outcome.reason}`);
+        return false;
+      }
+      inFlightQueuedIds.update((prev) => prev.filter((item) => item !== entry.inputId));
+      return true;
+    } catch (e) {
+      report(e);
+      return false;
+    }
+  }
+  report(queueEntryActions(entry).reason ?? "无法撤回");
+  return false;
+}
+
+/** 编辑: withdraw, then back into the composer (sending it again queues it anew). */
 export async function editQueueEntry(entry: QueueEntry) {
-  if (entry.held && controls().withdraw && entry.inputId) {
-    await withdraw(entry.inputId);
-  } else {
-    dismissedQueueKeys.update((prev) => [...prev, entry.key]);
-  }
-  restoreToComposer(entry);
+  if (await takeBack(entry)) restoreToComposer(entry);
 }
 
+/** 撤回. */
 export async function withdrawQueueEntry(entry: QueueEntry) {
-  if (entry.held && controls().withdraw && entry.inputId) {
-    await withdraw(entry.inputId);
-  } else {
-    dismissedQueueKeys.update((prev) => [...prev, entry.key]);
-  }
+  await takeBack(entry);
 }
 
+/** 立即发送: withdraw, then `session.deliver` (oar steers it into the running turn, or prompts when idle). */
 export async function sendQueueEntryNow(entry: QueueEntry) {
   const id = currentId();
   if (!id) return;
   pending.set(true);
   error.set(null);
   try {
-    if (entry.held && controls().withdraw && entry.inputId) {
-      await withdraw(entry.inputId);
-    } else {
-      dismissedQueueKeys.update((prev) => [...prev, entry.key]);
-    }
+    if (!(await takeBack(entry))) return;
     await ensureOpened(id);
     const images = entry.images.map((image) => image.path);
-    const input = { sessionId: id, text: entry.text, ...(images.length > 0 ? { images } : {}) };
-    const outcome =
-      isRunning() && controls().steer
-        ? await client().session.steer.mutate(input)
-        : !isRunning()
-          ? await client().session.prompt.mutate(input)
-          : await client().session.queue.mutate({ ...input, inputId: crypto.randomUUID() });
-    if (outcome.kind === "rejected") {
-      report(`send now rejected (${outcome.code}): ${outcome.reason}`);
+    const result = await client().session.deliver.mutate({
+      sessionId: id,
+      text: entry.text,
+      when: "now",
+      inputId: crypto.randomUUID(),
+      ...(images.length > 0 ? { images } : {}),
+    });
+    if (result.landed === "rejected") {
+      report(`send now rejected (${result.code}): ${result.reason}`);
+      restoreToComposer(entry);
     } else {
       void refreshSessions();
     }

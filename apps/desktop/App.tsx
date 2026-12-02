@@ -66,7 +66,7 @@ function Conversation() {
         <EmptyState />
       </If>
       <If when={Boolean(currentSessionId())}>
-        <Scroll class="flex-1" ref={(r: ScrollRef) => (scroll = r)}>
+        <Scroll class="flex-1" testID="conversation" ref={(r: ScrollRef) => (scroll = r)}>
           <View class="w-full max-w-[720px] self-center gap-[18px] px-4 py-7" selectable>
             <If when={!isSynced()}>
               <Text class="text-[13px] text-ink-3">加载中…</Text>

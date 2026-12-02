@@ -26,7 +26,6 @@ import {
 import { Icon, RuntimeBadge } from "./Icons";
 
 const PRIMARY_CLAUDE_IDS = ["sonnet", "opus", "haiku"];
-const REFERENCE_CODEX_MODELS = ["GPT-6-Luna", "GPT-5.6-Terra", "GPT-5.6-Luna"];
 
 function shortClaudeLabel(model: ModelInfo): string {
   if (model.id === "sonnet") return "Sonnet";
@@ -48,6 +47,17 @@ function claudePrimaryModels(models: readonly ModelInfo[]): { primary: ModelInfo
   const primarySet = new Set(primary.map((m) => m.id));
   const extra = models.filter((m) => !primarySet.has(m.id) && m.id !== "default");
   return { primary, extra };
+}
+
+/** Why a runtime lists no models, from `runtime.list` / `runtime.models` (nothing is made up). */
+function modelsStatus(runtime: { installation: { kind: string } } | undefined, models: ListModelsResult | undefined): string {
+  if (!runtime) return "未注册";
+  const kind = runtime.installation.kind;
+  if (kind === "not_found") return "未安装（PATH 中没有找到 CLI）";
+  if (kind !== "available") return `不可用（${kind}）`;
+  if (!models) return "正在读取模型列表…";
+  if (models.kind !== "ok") return `模型列表不可用：${"reason" in models ? String(models.reason) : models.kind}`;
+  return "";
 }
 
 function availabilityTag(kind: string): string {
@@ -215,17 +225,9 @@ export function ModelPopover(props: {
               </If>
             </If>
             <If when={!claudeAvailable() || claudeModelsResult()?.kind !== "ok"}>
-              <Each of={["Sonnet", "Opus", "Haiku"]}>
-                {(label) => (
-                  <Button
-                    disabled={!claudeAvailable()}
-                    class="h-[30px] px-2 rounded-[6px] flex-row items-center gap-2 hover:bg-hover-2 disabled:opacity-45"
-                    onPress={() => pickModel("claude", label().toLowerCase())}
-                  >
-                    <Text class="flex-1 text-[12.5px] text-ink">{label()}</Text>
-                  </Button>
-                )}
-              </Each>
+              <Text class="px-2 py-1.5 text-[11.5px] text-ink-3" testID="claude-models-status">
+                {modelsStatus(claudeRuntime(), claudeModelsResult())}
+              </Text>
             </If>
 
             <View class="h-px bg-line my-1 mx-0.5" />
@@ -254,13 +256,9 @@ export function ModelPopover(props: {
               </Each>
             </If>
             <If when={!codexAvailable() || codexModelsResult()?.kind !== "ok"}>
-              <Each of={REFERENCE_CODEX_MODELS}>
-                {(label) => (
-                  <Button disabled class="h-[30px] px-2 rounded-[6px] flex-row items-center gap-2 disabled:opacity-45">
-                    <Text class="flex-1 text-[12.5px] text-ink">{label()}</Text>
-                  </Button>
-                )}
-              </Each>
+              <Text class="px-2 py-1.5 text-[11.5px] text-ink-3" testID="codex-models-status">
+                {modelsStatus(codexRuntime(), codexModelsResult())}
+              </Text>
             </If>
 
             {/* Show active non-claude/codex runtime if selected (e.g., scripted or pi) */}
