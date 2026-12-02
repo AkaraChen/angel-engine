@@ -1,0 +1,15 @@
+/target
+.DS_Store
+.env.luna
+asahi.db
+.luna/
+
+/qa-runs
+/node_modules
+/desktop/.runtime/
+.turbo/
+/packages/*/dist
+/packages/*/playground/dist
+/packages/*/node_modules
+/plans
+/.data/

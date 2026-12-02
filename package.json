@@ -1,0 +1,12 @@
+{
+  "name": "angel-engine-workspace",
+  "private": true,
+  "packageManager": "bun@1.3.14",
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "build": "bun run --filter website build"
+  },
+  "overrides": {
+    "postcss": "8.5.22"
+  }
+}
