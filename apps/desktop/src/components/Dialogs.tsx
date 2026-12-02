@@ -8,13 +8,14 @@ import {
   appStatus,
   controls,
   currentSearchQuery,
+  isSearching,
   isDark,
   isSearchOpen,
   isSettingsOpen,
   openSession,
   projectList,
   runtimeCapabilities,
-  sessionList,
+  searchResults,
   setSearchOpen,
   setSearchQuery,
   setSettingsOpen,
@@ -23,16 +24,8 @@ import {
 import { Icon, RuntimeBadge } from "./Icons";
 
 export function SearchDialog() {
-  const filtered = () => {
-    const q = currentSearchQuery().trim().toLowerCase();
-    const list = sessionList();
-    if (!q) return list.slice(0, 20);
-    return list.filter((s) => {
-      const proj = projectList().find((p) => p.id === s.projectId);
-      const hay = `${s.title ?? ""} ${s.runtime} ${s.model ?? ""} ${proj?.name ?? ""} ${proj?.path ?? ""}`.toLowerCase();
-      return hay.includes(q);
-    });
-  };
+  // `session.search`: the sidecar matches titles, projects, runtimes and every input sent.
+  const filtered = () => searchResults();
 
   return (
     <Dialog
@@ -63,14 +56,16 @@ export function SearchDialog() {
         <View class="gap-0.5">
           <If when={filtered().length === 0}>
             <View class="py-6 items-center">
-              <Text class="text-[12.5px] text-ink-3">没有匹配的会话</Text>
+              <Text class="text-[12.5px] text-ink-3">{isSearching() ? "搜索中…" : "没有匹配的会话"}</Text>
             </View>
           </If>
-          <Each of={filtered()} key={(s) => s.id}>
-            {(s) => {
+          <Each of={filtered()} key={(hit) => hit.session.id}>
+            {(hit) => {
+              const s = () => hit().session;
               const proj = () => projectList().find((p) => p.id === s().projectId);
               return (
                 <Button
+                  testID="search-hit"
                   class="min-h-[36px] px-2.5 py-1.5 rounded-[8px] flex-row items-center gap-2.5 hover:bg-hover-2"
                   onPress={() => {
                     setSearchOpen(false);
@@ -80,6 +75,11 @@ export function SearchDialog() {
                   <RuntimeBadge runtimeId={s().runtime} />
                   <View class="flex-1">
                     <Text class="text-[13px] text-ink line-clamp-1">{s().title ?? "新会话"}</Text>
+                    <If when={hit().snippet !== null}>
+                      <Text class="text-[11.5px] text-ink-2 line-clamp-1" testID="search-snippet">
+                        {hit().snippet ?? ""}
+                      </Text>
+                    </If>
                     <If when={proj() !== undefined}>
                       <Text class="font-mono text-[10.5px] text-ink-3 line-clamp-1">
                         {`${proj()?.name ?? projectNameOf(proj()?.path ?? "")} · ${shortenPath(proj()?.path ?? "")}`}

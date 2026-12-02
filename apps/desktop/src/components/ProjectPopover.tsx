@@ -79,10 +79,8 @@ export function ProjectPopover(props: { variant?: "chip" | "ghost"; triggerTestI
               {(p) => (
                 <Button
                   class="min-h-[30px] px-2 py-1 rounded-[6px] flex-row items-center gap-2 hover:bg-hover-2"
-                  onPress={() => {
-                    setWorkingDirectory(p().path);
-                    setProjectMenuOpen(false);
-                  }}
+                  testID={`project:${p().name}`}
+                  onPress={() => void applyPath(p().path)}
                 >
                   <Icon name="folder" size={13} color="ink-2" />
                   <View class="flex-1">
