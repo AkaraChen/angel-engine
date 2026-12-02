@@ -24,7 +24,8 @@
         "ANGEL_E2E_CWD",
         "ANGEL_E2E_PROMPT",
         "ANGEL_E2E_SHOTS",
-        "ANGEL_CAPTURE_UI"
+        "ANGEL_REAL_RUN",
+        "ANGEL_REAL_SCHEME"
       ]
     },
     "statusBar": true

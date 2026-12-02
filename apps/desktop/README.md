@@ -36,6 +36,9 @@ The nshm finds the sidecar at `ANGEL_SERVER_BIN`, else beside the app's executab
 bun run test          # nsh test headless (Rust tests + UI tests on oar's scripted runtime)
 bun run e2e:claude    # the whole stack with the real `claude` CLI, in a GTK window
                       # (xvfb-run + dbus-run-session when there is no display); prints where the screenshots are
+bun scripts/capture-screenshots.ts [light|dark]
+                      # a real `claude` run in a demo repo with a failing test (math.js, two bugs):
+                      # shell commands (one failing), edits, two queued follow-ups → docs/real/*.png
 ```
 
 `--target web` is not used: the web runtime has no processes, so the nshm (and the sidecar) cannot run there.
