@@ -1,6 +1,7 @@
 import { initTRPC } from "@trpc/server";
 import { PROTOCOL_HASH } from "./protocol.gen";
 import {
+  deliverInput,
   handshakeInput,
   projectOpenInput,
   runtimeInput,
@@ -9,6 +10,8 @@ import {
   sessionListInput,
   sessionRef,
   sessionResumeInput,
+  sessionSearchInput,
+  setModelInput,
   settingKey,
   settingSetInput,
   withdrawInput,
@@ -43,6 +46,7 @@ export const appRouter = t.router({
 
   session: t.router({
     list: t.procedure.input(sessionListInput).query(({ input, ctx }) => ctx.sessions.list(input?.projectId)),
+    search: t.procedure.input(sessionSearchInput).query(({ input, ctx }) => ctx.sessions.search(input.query, input.limit)),
     create: t.procedure.input(sessionCreateInput).mutation(({ input, ctx }) => ctx.sessions.create(input)),
     resume: t.procedure.input(sessionResumeInput).mutation(({ input, ctx }) => ctx.sessions.resume(input)),
     prompt: t.procedure
@@ -54,6 +58,10 @@ export const appRouter = t.router({
     queue: t.procedure
       .input(sessionInput)
       .mutation(({ input, ctx }) => ctx.sessions.queue(input.sessionId, input.text, input)),
+    deliver: t.procedure
+      .input(deliverInput)
+      .mutation(({ input, ctx }) => ctx.sessions.deliver(input.sessionId, input.text, input)),
+    setModel: t.procedure.input(setModelInput).mutation(({ input, ctx }) => ctx.sessions.setModel(input.sessionId, input.model)),
     withdraw: t.procedure
       .input(withdrawInput)
       .mutation(({ input, ctx }) => ctx.sessions.withdraw(input.sessionId, input.inputId)),

@@ -206,6 +206,31 @@ describe("compiled sidecar over stdio", () => {
     expect(existsSync(join(dataDir, "sessions", sessionId, "0.jsonl"))).toBe(true);
   });
 
+  test("session.search, session.deliver and session.setModel over the wire", async () => {
+    const hits = await sidecar.client.session.search.query({ query: "HELLO [slow" });
+    expect(hits.find((h) => h.session.id === sessionId)?.match).toBe("title");
+    const content = await sidecar.client.session.search.query({ query: "after stop" });
+    expect(content.find((h) => h.session.id === sessionId)).toMatchObject({ match: "content", snippet: "after stop" });
+
+    // A session of its own: the resume test below counts the opens of `sessionId`.
+    const other = await sidecar.client.session.create.mutate({ runtime: "scripted", cwd });
+    const items: SessionStreamItem[] = [];
+    const subscription = sidecar.client.session.events.subscribe(
+      { sessionId: other.session.id },
+      { onData: (item) => items.push(item as SessionStreamItem) },
+    );
+    const delivered = await sidecar.client.session.deliver.mutate({ sessionId: other.session.id, text: "delivered", when: "now" });
+    expect(delivered.landed).toBe("prompted");
+    await until(() => items.some((i) => eventKinds(i).includes("turn_ended")));
+
+    const reopened = await sidecar.client.session.setModel.mutate({ sessionId: other.session.id, model: "script-1" });
+    expect(reopened.session.model).toBe("script-1");
+    expect(reopened.session.opens).toBe(2);
+    const bad = await sidecar.client.session.setModel.mutate({ sessionId: other.session.id, model: "" }).catch((e: unknown) => e);
+    expect((bad as TRPCClientError<AppRouter>).data?.code).toBe("BAD_REQUEST");
+    subscription.unsubscribe();
+  });
+
   test("errors cross the wire as tRPC error shapes", async () => {
     const error = await sidecar.client.session.abort.mutate({ sessionId: "no-such-session" }).catch((e: unknown) => e);
     expect((error as TRPCClientError<AppRouter>).data?.code).toBe("NOT_FOUND");

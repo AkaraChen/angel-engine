@@ -63,6 +63,18 @@ export type SessionStreamItem =
   /** `git diff` in the session's cwd after a turn ended (live only, not stored). */
   | { readonly kind: "git_diff"; readonly streamId: string; readonly afterSeq: number; readonly diff: string };
 
+/** Where `session.deliver` put an input (oar's `DeliverResult`, without the raw control record). */
+export type DeliverOutcome =
+  | { readonly landed: "prompted" | "steered" | "queued"; readonly inputId: string }
+  | { readonly landed: "rejected"; readonly inputId: string; readonly code: string; readonly reason: string };
+
+/** One hit of `session.search`: what matched, and a snippet of the matching input when it was the conversation. */
+export interface SessionSearchHit {
+  readonly session: SessionRow;
+  readonly match: "title" | "project" | "runtime" | "content";
+  readonly snippet: string | null;
+}
+
 export interface InputOptions {
   readonly images?: readonly string[];
   readonly inputId?: string;
@@ -81,12 +93,18 @@ export interface Services {
   };
   readonly sessions: {
     list(projectId?: string): SessionRow[];
+    /** Sessions whose title, project, runtime/model or sent inputs contain `query` (case-insensitive). */
+    search(query: string, limit?: number): SessionSearchHit[];
     create(input: { runtime: string; cwd: string; model?: string }): Promise<OpenedSession>;
     resume(input: { sessionId: string; model?: string }): Promise<OpenedSession>;
     prompt(sessionId: string, text: string, options: InputOptions): Promise<ControlOutcome>;
     steer(sessionId: string, text: string, options: InputOptions): Promise<ControlOutcome>;
     queue(sessionId: string, text: string, options: InputOptions): Promise<ControlOutcome>;
+    /** `Session.deliver`: prompt when idle, steer (or queue) while a turn runs; "send now" of a withdrawn queued input. */
+    deliver(sessionId: string, text: string, options: InputOptions & { when?: "now" | "after_turn" | "when_idle" }): Promise<DeliverOutcome>;
     withdraw(sessionId: string, inputId: string): Promise<ControlOutcome>;
+    /** Reopens an idle session on `model` (`null`: the runtime's default), resuming its native session. */
+    setModel(sessionId: string, model: string | null): Promise<OpenedSession>;
     abort(sessionId: string): Promise<ControlOutcome>;
     events(sessionId: string, signal: AbortSignal | undefined): AsyncGenerator<SessionStreamItem, void, undefined>;
   };

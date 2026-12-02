@@ -42,6 +42,19 @@ export const sessionInput = z.object({
   inputId: z.uuid().optional(),
 });
 
+/** `session.deliver`: oar picks prompt, steer or queue from the session's status (`Session.deliver`). */
+export const deliverInput = sessionInput.extend({
+  when: z.enum(["now", "after_turn", "when_idle"]).optional(),
+});
+
+/** `null`: the runtime's own default model. */
+export const setModelInput = z.object({ sessionId: nonEmpty, model: nonEmpty.nullable() });
+
+export const sessionSearchInput = z.object({
+  query: z.string().max(200),
+  limit: z.number().int().min(1).max(100).optional(),
+});
+
 export const withdrawInput = z.object({ sessionId: nonEmpty, inputId: z.uuid() });
 
 export const settingKey = z.object({ key: z.string().min(1).max(128) });
@@ -50,3 +63,4 @@ export const settingSetInput = z.object({ key: z.string().min(1).max(128), value
 
 export type SessionCreateInput = z.infer<typeof sessionCreateInput>;
 export type SessionInput = z.infer<typeof sessionInput>;
+export type DeliverInput = z.infer<typeof deliverInput>;
