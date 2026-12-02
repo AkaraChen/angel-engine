@@ -1,0 +1,5 @@
+{
+  "extends": "./.nsh/tsconfig.json",
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": ["scripts/capture-screenshots.ts"]
+}

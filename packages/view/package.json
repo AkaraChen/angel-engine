@@ -1,0 +1,13 @@
+{
+  "name": "@angel-engine/view",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure derivations over oar records shared by the sidecar (restore) and the app (UI): stream fold, queue, tool cards",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@botiverse/oar": "0.142.0"
+  }
+}

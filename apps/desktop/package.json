@@ -1,0 +1,23 @@
+{
+  "name": "@angel-engine/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "angel-engine desktop app (NSH, mixed template): TSX UI + ext/angel-native (spawns the sidecar)",
+  "scripts": {
+    "check": "nsh check",
+    "test": "sh scripts/ui-test.sh",
+    "e2e:claude": "sh scripts/e2e-claude.sh",
+    "dev": "nsh run"
+  },
+  "dependencies": {
+    "@botiverse/oar": "0.142.0",
+    "@trpc/client": "11.35.2",
+    "@trpc/server": "11.35.2",
+    "@angel-engine/view": "workspace:*"
+  },
+  "devDependencies": {
+    "@angel-engine/server": "workspace:*",
+    "typescript": "5.9.3"
+  }
+}

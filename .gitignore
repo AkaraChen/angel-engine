@@ -13,3 +13,4 @@ asahi.db
 /packages/*/node_modules
 /plans
 /.data/
+/apps/*/node_modules
