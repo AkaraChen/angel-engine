@@ -6,7 +6,7 @@
  * `reduceSessionView` (`@angel-engine/view`'s `foldStreams`, the fold the
  * sidecar restores with), stream by stream in `(openN, seq)` order.
  */
-import { signal } from "nsh";
+import { colorScheme, setColorScheme, signal } from "nsh";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter, SessionStreamItem } from "@angel-engine/server";
 import type { ListModelsResult, SessionCapabilityDeclaration, SessionView, ViewTurn } from "@botiverse/oar/browser";
@@ -16,6 +16,7 @@ import { connect, type Client, type Connection } from "./sidecar";
 
 type Outputs = inferRouterOutputs<AppRouter>;
 export type RuntimeSummary = Outputs["runtime"]["list"][number];
+export type ProjectRow = Outputs["project"]["list"][number];
 export type SessionRow = Outputs["session"]["list"][number];
 export type OpenedSession = Outputs["session"]["create"];
 
@@ -24,13 +25,18 @@ export type Status =
   | { readonly kind: "ready"; readonly dataDir: string; readonly binary: string }
   | { readonly kind: "failed"; readonly message: string };
 
+export type ComposerMode = "steer" | "queue";
+export type ModelMenuAnchor = "header" | "composer" | "empty";
+
 const status = signal<Status>({ kind: "connecting" });
 const runtimes = signal<RuntimeSummary[]>([]);
 const runtimeId = signal<string | null>(null);
 const capabilities = signal<SessionCapabilityDeclaration | null>(null);
 const models = signal<ListModelsResult | null>(null);
+const modelsByRuntime = signal<Record<string, ListModelsResult>>({});
 const modelId = signal<string | null>(null);
 const cwd = signal("");
+const projects = signal<ProjectRow[]>([]);
 const sessions = signal<SessionRow[]>([]);
 const currentId = signal<string | null>(null);
 const view = signal<SessionView>(initialSessionView());
@@ -48,8 +54,25 @@ const attachments = signal<string[]>([]);
 const error = signal<string | null>(null);
 const pending = signal(false);
 
+// UI-local state (never touches backend contracts)
+const composerMode = signal<ComposerMode>("steer");
+const inFlightQueuedIds = signal<string[]>([]);
+const dismissedQueueKeys = signal<string[]>([]);
+const sidebarOpen = signal(false);
+const searchOpen = signal(false);
+const searchQuery = signal("");
+const settingsOpen = signal(false);
+const openModelMenu = signal<ModelMenuAnchor | null>(null);
+const projectMenuOpen = signal(false);
+const sessionUnsentCounts = signal<Record<string, number>>({});
+const sessionRunningMap = signal<Record<string, boolean>>({});
+const turnStartedAt = signal<number | null>(null);
+const elapsedNow = signal<number>(Date.now());
+
 let connection: Connection | null = null;
 let unsubscribe: (() => void) | null = null;
+let badgeRefreshToken = 0;
+let runningTimer: ReturnType<typeof setInterval> | null = null;
 
 const client = (): Client => {
   if (!connection) throw new Error("not connected");
@@ -60,6 +83,21 @@ function report(e: unknown) {
   error.set(e instanceof Error ? e.message : String(e));
 }
 
+function syncRunningTimer(running: boolean) {
+  if (running) {
+    if (turnStartedAt() === null) turnStartedAt.set(Date.now());
+    if (!runningTimer) {
+      runningTimer = setInterval(() => elapsedNow.set(Date.now()), 1000);
+    }
+  } else {
+    turnStartedAt.set(null);
+    if (runningTimer) {
+      clearInterval(runningTimer);
+      runningTimer = null;
+    }
+  }
+}
+
 // --- reads -------------------------------------------------------------------
 
 export const appStatus = () => status();
@@ -67,8 +105,10 @@ export const runtimeList = () => runtimes();
 export const selectedRuntime = () => runtimeId();
 export const runtimeCapabilities = () => capabilities();
 export const modelList = () => models();
+export const allModelsByRuntime = () => modelsByRuntime();
 export const selectedModel = () => modelId();
 export const workingDirectory = () => cwd();
+export const projectList = () => projects();
 export const sessionList = () => sessions();
 export const currentSessionId = () => currentId();
 export const currentSession = () => sessions().find((s) => s.id === currentId()) ?? null;
@@ -79,6 +119,24 @@ export const composerText = () => draft();
 export const composerImages = () => attachments();
 export const lastError = () => error();
 export const isPending = () => pending();
+
+export const isDark = () => colorScheme() === "dark";
+export const isSidebarOpen = () => sidebarOpen();
+export const isSearchOpen = () => searchOpen();
+export const currentSearchQuery = () => searchQuery();
+export const isSettingsOpen = () => settingsOpen();
+export const activeModelMenu = () => openModelMenu();
+export const isModelMenuOpen = () => openModelMenu() !== null;
+export const isProjectMenuOpen = () => projectMenuOpen();
+export const unsentCountOf = (sessionId: string) => sessionUnsentCounts()[sessionId] ?? 0;
+export const isSessionRunning = (sessionId: string) =>
+  currentId() === sessionId ? isRunning() : (sessionRunningMap()[sessionId] ?? false);
+
+export const thinkingSeconds = () => {
+  const startMs = turnStartedAt();
+  if (!isRunning() || startMs === null) return 0;
+  return Math.max(1, Math.floor((elapsedNow() - startMs) / 1000));
+};
 
 /** The runtime id of the current session, else the selected one: what `classifyTool` is asked with. */
 export const viewRuntime = () => currentSession()?.runtime ?? runtimeId() ?? "";
@@ -102,8 +160,54 @@ export const controls = () => {
   };
 };
 
-/** The queue: oar's adapter queue × each input's state, nothing stored. */
-export const queue = (): QueueEntry[] => queueEntries(view(), liveStream());
+export const activeComposerMode = (): ComposerMode => (controls().steer ? composerMode() : "queue");
+
+/**
+ * The queue: oar's adapter queue × each input's state, nothing stored.
+ * Augmented locally for runtimes without native `adapterQueue` frames while
+ * a queued input from this app is in flight during an active turn.
+ */
+export const queue = (): QueueEntry[] => {
+  const currentView = view();
+  const base = queueEntries(currentView, liveStream());
+  const dismissed = new Set(dismissedQueueKeys());
+  const entries = base.filter((e) => !dismissed.has(e.key));
+  const seenIds = new Set(entries.map((e) => e.inputId).filter((id): id is string => Boolean(id)));
+  const flight = inFlightQueuedIds();
+  if (flight.length > 0 && currentView.status.kind === "running") {
+    for (const input of currentView.conversation.inputs.values()) {
+      if (
+        input.inputId &&
+        flight.includes(input.inputId) &&
+        !seenIds.has(input.inputId) &&
+        !dismissed.has(input.id) &&
+        (input.state === "pending" || input.state === "accepted") &&
+        input.turn === undefined
+      ) {
+        entries.push({
+          key: input.id,
+          inputId: input.inputId,
+          text: input.input,
+          images: input.images ?? [],
+          state: input.state,
+          ...(input.reason ? { reason: input.reason } : {}),
+          held: true,
+          unsent: false,
+        });
+        seenIds.add(input.inputId);
+      }
+    }
+  }
+  return entries;
+};
+
+export const queuedInputIds = (): Set<string> => {
+  const ids = new Set<string>();
+  for (const entry of queue()) {
+    if (entry.inputId) ids.add(entry.inputId);
+  }
+  return ids;
+};
 
 // --- startup -----------------------------------------------------------------
 
@@ -113,39 +217,184 @@ export async function start(args: string[] = []) {
     connection = await connect(args);
     void connection.closed.then((message) => status.set({ kind: "failed", message: `sidecar exited: ${message}` }));
     status.set({ kind: "ready", dataDir: connection.dataDir, binary: connection.sidecar.binary });
-    const [list, lastRuntime, lastCwd] = await Promise.all([
+    const [list, projectRows, lastRuntime, lastCwd, savedScheme] = await Promise.all([
       connection.client.runtime.list.query(),
+      connection.client.project.list.query(),
       connection.client.settings.get.query({ key: "lastRuntime" }),
       connection.client.settings.get.query({ key: "lastCwd" }),
+      connection.client.settings.get.query({ key: "colorScheme" }),
     ]);
     runtimes.set(list);
-    if (typeof lastCwd.value === "string") cwd.set(lastCwd.value);
+    projects.set(projectRows);
+    const schemeVal: unknown = savedScheme.value;
+    if (schemeVal === "light" || schemeVal === "dark") {
+      setColorScheme(schemeVal);
+    }
+    if (typeof lastCwd.value === "string" && lastCwd.value.length > 0) {
+      cwd.set(lastCwd.value);
+    } else if (projectRows[0]) {
+      cwd.set(projectRows[0].path);
+    }
     await refreshSessions();
     const preferred = typeof lastRuntime.value === "string" ? lastRuntime.value : null;
     const available = list.filter((r) => r.installation.kind === "available");
     const initial = available.find((r) => r.id === preferred) ?? available[0];
     // Only when the user has not chosen one meanwhile.
     if (initial && runtimeId() === null) await selectRuntime(initial.id);
+    // Preload primary runtime models in the background for the model popover.
+    for (const id of ["claude", "codex"]) {
+      if (available.some((r) => r.id === id)) void ensureModelsLoaded(id);
+    }
   } catch (e) {
     status.set({ kind: "failed", message: e instanceof Error ? e.message : String(e) });
   }
 }
 
 export function stop() {
+  syncRunningTimer(false);
   unsubscribe?.();
   connection?.sidecar.stop();
 }
 
 export async function refreshSessions() {
-  sessions.set(await client().session.list.query());
+  const [sessionRows, projectRows] = await Promise.all([
+    client().session.list.query(),
+    client().project.list.query(),
+  ]);
+  sessions.set(sessionRows);
+  projects.set(projectRows);
+  void refreshSidebarBadges(sessionRows);
 }
 
-// --- agent and model ---------------------------------------------------------
+async function refreshSidebarBadges(rows: readonly SessionRow[]) {
+  const token = ++badgeRefreshToken;
+  const active = currentId();
+  for (const row of rows.slice(0, 20)) {
+    if (token !== badgeRefreshToken || !connection) return;
+    if (row.id === active) continue;
+    await peekSessionBadge(row.id, () => token !== badgeRefreshToken || currentId() === row.id);
+  }
+}
+
+function peekSessionBadge(sessionId: string, cancelled: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    if (!connection || cancelled()) return resolve();
+    let v = initialSessionView();
+    let lastStream: string | null = null;
+    let done = false;
+    let sub: { unsubscribe: () => void } | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      sub?.unsubscribe();
+      resolve();
+    };
+    const timer = setTimeout(finish, 1500);
+    try {
+      sub = client().session.events.subscribe(
+        { sessionId },
+        {
+          onData: (raw) => {
+            if (cancelled()) {
+              clearTimeout(timer);
+              return finish();
+            }
+            const item = raw as SessionStreamItem;
+            if (item.kind === "record") {
+              v = reduceSessionView(v, item.record, item.streamId);
+              lastStream = item.streamId;
+            } else if (item.kind === "synced") {
+              clearTimeout(timer);
+              const entries = queueEntries(v, item.live ? lastStream : null);
+              const unsent = entries.filter((e) => e.unsent).length;
+              sessionUnsentCounts.update((prev) => ({ ...prev, [sessionId]: unsent }));
+              sessionRunningMap.update((prev) => ({ ...prev, [sessionId]: item.live && v.status.kind === "running" }));
+              finish();
+            }
+          },
+          onError: () => {
+            clearTimeout(timer);
+            finish();
+          },
+        },
+      );
+    } catch {
+      clearTimeout(timer);
+      finish();
+    }
+  });
+}
+
+// --- UI controls -------------------------------------------------------------
+
+export function toggleColorScheme() {
+  const next = colorScheme() === "dark" ? "light" : "dark";
+  setColorScheme(next);
+  if (connection) void client().settings.set.mutate({ key: "colorScheme", value: next }).catch(() => {});
+}
+
+export function setSidebarOpen(open: boolean) {
+  sidebarOpen.set(open);
+}
+
+export function setSearchOpen(open: boolean) {
+  searchOpen.set(open);
+  if (!open) searchQuery.set("");
+}
+
+export function setSearchQuery(q: string) {
+  searchQuery.set(q);
+}
+
+export function setSettingsOpen(open: boolean) {
+  settingsOpen.set(open);
+}
+
+export function setActiveModelMenu(anchor: ModelMenuAnchor | null) {
+  openModelMenu.set(anchor);
+  if (anchor !== null) {
+    for (const r of runtimes()) {
+      if (r.installation.kind === "available" && (r.id === "claude" || r.id === "codex" || r.id === viewRuntime())) {
+        void ensureModelsLoaded(r.id);
+      }
+    }
+  }
+}
+
+export function setProjectMenuOpen(open: boolean) {
+  projectMenuOpen.set(open);
+}
+
+export function setComposerMode(mode: ComposerMode) {
+  if (mode === "steer" && !controls().steer) return;
+  composerMode.set(mode);
+}
+
+export function toggleComposerMode() {
+  if (!controls().steer) {
+    composerMode.set("queue");
+    return;
+  }
+  composerMode.set(composerMode() === "steer" ? "queue" : "steer");
+}
+
+// --- agent, model and project ------------------------------------------------
+
+export async function ensureModelsLoaded(id: string) {
+  if (modelsByRuntime()[id]) return modelsByRuntime()[id];
+  try {
+    const list = await client().runtime.models.query({ runtime: id });
+    modelsByRuntime.update((prev) => ({ ...prev, [id]: list }));
+    return list;
+  } catch {
+    return null;
+  }
+}
 
 export async function selectRuntime(id: string) {
   runtimeId.set(id);
   capabilities.set(null);
-  models.set(null);
+  models.set(modelsByRuntime()[id] ?? null);
   modelId.set(null);
   try {
     const [caps, list, lastModel] = await Promise.all([
@@ -156,6 +405,7 @@ export async function selectRuntime(id: string) {
     if (runtimeId() !== id) return;
     capabilities.set(caps);
     models.set(list);
+    modelsByRuntime.update((prev) => ({ ...prev, [id]: list }));
     const remembered = typeof lastModel.value === "string" ? lastModel.value : null;
     if (remembered && list.kind === "ok" && list.models.some((m) => m.id === remembered)) modelId.set(remembered);
     await client().settings.set.mutate({ key: "lastRuntime", value: id });
@@ -171,8 +421,34 @@ export async function selectModel(id: string | null) {
   if (runtime) await client().settings.set.mutate({ key: `lastModel:${runtime}`, value: id }).catch(report);
 }
 
+export async function selectRuntimeAndModel(rId: string, mId: string | null) {
+  if (runtimeId() !== rId) {
+    await selectRuntime(rId);
+  }
+  await selectModel(mId);
+}
+
 export function setWorkingDirectory(path: string) {
   cwd.set(path);
+}
+
+export async function openProject(path: string): Promise<boolean> {
+  const folder = path.trim();
+  if (!folder.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(folder)) {
+    report("请输入文件夹的绝对路径");
+    return false;
+  }
+  try {
+    await client().project.open.mutate({ path: folder });
+    cwd.set(folder);
+    await client().settings.set.mutate({ key: "lastCwd", value: folder });
+    projects.set(await client().project.list.query());
+    error.set(null);
+    return true;
+  } catch (e) {
+    report(e);
+    return false;
+  }
 }
 
 // --- sessions ----------------------------------------------------------------
@@ -201,6 +477,29 @@ function flush() {
     }
   }
   view.set(next);
+  const running = next.status.kind === "running";
+  syncRunningTimer(running);
+  if (!running) {
+    if (inFlightQueuedIds().length > 0) inFlightQueuedIds.set([]);
+  } else if (inFlightQueuedIds().length > 0) {
+    const adapterQueued = new Set((next.statusState?.adapterQueue?.inputs ?? []).map((i) => i.inputId));
+    const remaining = inFlightQueuedIds().filter((id) => {
+      if (adapterQueued.has(id)) return false;
+      for (const inp of next.conversation.inputs.values()) {
+        if (inp.inputId === id) {
+          return (inp.state === "pending" || inp.state === "accepted") && inp.turn === undefined;
+        }
+      }
+      return true;
+    });
+    if (remaining.length !== inFlightQueuedIds().length) inFlightQueuedIds.set(remaining);
+  }
+  const activeId = currentId();
+  if (activeId) {
+    const unsent = queueEntries(next, liveStream()).filter((e) => e.unsent).length;
+    sessionUnsentCounts.update((prev) => ({ ...prev, [activeId]: unsent }));
+    sessionRunningMap.update((prev) => ({ ...prev, [activeId]: running }));
+  }
   if (nextDiffs) {
     diffs.set(nextDiffs);
     // A git diff follows each turn's end: titles and order changed then.
@@ -216,10 +515,29 @@ function onItem(item: SessionStreamItem) {
   }
 }
 
+export function enterNewChat() {
+  unsubscribe?.();
+  unsubscribe = null;
+  buffer = [];
+  syncRunningTimer(false);
+  currentId.set(null);
+  view.set(initialSessionView());
+  synced.set(false);
+  liveStream.set(null);
+  diffs.set({});
+  opened.set(null);
+  sessionCaps.set(null);
+  error.set(null);
+  inFlightQueuedIds.set([]);
+  dismissedQueueKeys.set([]);
+  sidebarOpen.set(false);
+}
+
 /** Shows session `id`: its records from disk, then live ones. */
 export async function openSession(id: string, openedNow: OpenedSession | null = null) {
   unsubscribe?.();
   buffer = [];
+  syncRunningTimer(false);
   currentId.set(id);
   view.set(initialSessionView());
   synced.set(false);
@@ -228,6 +546,9 @@ export async function openSession(id: string, openedNow: OpenedSession | null = 
   opened.set(openedNow);
   sessionCaps.set(null);
   error.set(null);
+  inFlightQueuedIds.set([]);
+  dismissedQueueKeys.set([]);
+  sidebarOpen.set(false);
   const subscription = client().session.events.subscribe(
     { sessionId: id },
     {
@@ -237,8 +558,13 @@ export async function openSession(id: string, openedNow: OpenedSession | null = 
   );
   unsubscribe = () => subscription.unsubscribe();
   const row = sessions().find((s) => s.id === id);
-  if (row && !openedNow) {
-    sessionCaps.set(await client().runtime.capabilities.query({ runtime: row.runtime }).catch(() => null));
+  if (row) {
+    void ensureModelsLoaded(row.runtime);
+    const project = projects().find((p) => p.id === row.projectId);
+    if (project) cwd.set(project.path);
+    if (!openedNow) {
+      sessionCaps.set(await client().runtime.capabilities.query({ runtime: row.runtime }).catch(() => null));
+    }
   }
 }
 
@@ -246,8 +572,8 @@ export async function openSession(id: string, openedNow: OpenedSession | null = 
 export async function newSession(): Promise<string | null> {
   const runtime = runtimeId();
   const folder = cwd().trim();
-  if (!runtime) return (report("choose an agent first"), null);
-  if (!folder.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(folder)) return (report("enter the absolute path of a folder"), null);
+  if (!runtime) return (report("请先选择一个 agent"), null);
+  if (!folder.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(folder)) return (report("请输入文件夹的绝对路径"), null);
   pending.set(true);
   try {
     const model = modelId();
@@ -297,19 +623,25 @@ export async function submit(kind: InputKind) {
   if (text.length === 0 && images.length === 0) return;
   pending.set(true);
   error.set(null);
+  let queuedId: string | null = null;
   try {
     let id = currentId();
     if (!id) id = await newSession();
     if (!id) return;
     await ensureOpened(id);
     const input = { sessionId: id, text, ...(images.length > 0 ? { images } : {}) };
+    if (kind === "queue") {
+      queuedId = crypto.randomUUID();
+      inFlightQueuedIds.update((prev) => [...prev, queuedId!]);
+    }
     const outcome =
       kind === "steer"
         ? await client().session.steer.mutate(input)
         : kind === "queue"
-          ? await client().session.queue.mutate({ ...input, inputId: crypto.randomUUID() })
+          ? await client().session.queue.mutate({ ...input, inputId: queuedId! })
           : await client().session.prompt.mutate(input);
     if (outcome.kind === "rejected") {
+      if (queuedId) inFlightQueuedIds.update((prev) => prev.filter((item) => item !== queuedId));
       report(`${kind} rejected (${outcome.code}): ${outcome.reason}`);
       return;
     }
@@ -317,6 +649,7 @@ export async function submit(kind: InputKind) {
     attachments.set([]);
     void refreshSessions();
   } catch (e) {
+    if (queuedId) inFlightQueuedIds.update((prev) => prev.filter((item) => item !== queuedId));
     report(e);
   } finally {
     pending.set(false);
@@ -339,7 +672,11 @@ export async function withdraw(inputId: string) {
   if (!id) return;
   try {
     const outcome = await client().session.withdraw.mutate({ sessionId: id, inputId });
-    if (outcome.kind === "rejected") report(`withdraw rejected (${outcome.code}): ${outcome.reason}`);
+    if (outcome.kind === "rejected") {
+      report(`withdraw rejected (${outcome.code}): ${outcome.reason}`);
+      return;
+    }
+    inFlightQueuedIds.update((prev) => prev.filter((item) => item !== inputId));
   } catch (e) {
     report(e);
   }
@@ -349,4 +686,53 @@ export async function withdraw(inputId: string) {
 export function restoreToComposer(entry: QueueEntry) {
   draft.set(entry.text);
   attachments.set(entry.images.map((image) => image.path));
+}
+
+export async function editQueueEntry(entry: QueueEntry) {
+  if (entry.held && controls().withdraw && entry.inputId) {
+    await withdraw(entry.inputId);
+  } else {
+    dismissedQueueKeys.update((prev) => [...prev, entry.key]);
+  }
+  restoreToComposer(entry);
+}
+
+export async function withdrawQueueEntry(entry: QueueEntry) {
+  if (entry.held && controls().withdraw && entry.inputId) {
+    await withdraw(entry.inputId);
+  } else {
+    dismissedQueueKeys.update((prev) => [...prev, entry.key]);
+  }
+}
+
+export async function sendQueueEntryNow(entry: QueueEntry) {
+  const id = currentId();
+  if (!id) return;
+  pending.set(true);
+  error.set(null);
+  try {
+    if (entry.held && controls().withdraw && entry.inputId) {
+      await withdraw(entry.inputId);
+    } else {
+      dismissedQueueKeys.update((prev) => [...prev, entry.key]);
+    }
+    await ensureOpened(id);
+    const images = entry.images.map((image) => image.path);
+    const input = { sessionId: id, text: entry.text, ...(images.length > 0 ? { images } : {}) };
+    const outcome =
+      isRunning() && controls().steer
+        ? await client().session.steer.mutate(input)
+        : !isRunning()
+          ? await client().session.prompt.mutate(input)
+          : await client().session.queue.mutate({ ...input, inputId: crypto.randomUUID() });
+    if (outcome.kind === "rejected") {
+      report(`send now rejected (${outcome.code}): ${outcome.reason}`);
+    } else {
+      void refreshSessions();
+    }
+  } catch (e) {
+    report(e);
+  } finally {
+    pending.set(false);
+  }
 }

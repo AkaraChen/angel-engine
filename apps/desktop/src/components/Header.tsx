@@ -1,113 +1,192 @@
 /**
- * Agent and model selection (pills: every available agent, every listed model), from `runtime.list` / `runtime.models`, and what
- * the agent can do (`runtime.capabilities`). Nothing here names a provider:
- * no agent or model is preselected but the user's last choice.
+ * Top bar: mobile drawer trigger, session title + live status pill, working directory chip,
+ * agent+model selector, context window ring, quick actions (`新建会话 ⌘N`, `搜索 ⌘K`), and theme toggle.
  */
-import { Text, View } from "nsh";
-import { Button } from "nsh/base";
-import { phaseLabel } from "@botiverse/oar/observe";
+import { Canvas, Text, token, View, windowSize } from "nsh";
+import { Button, Tooltip } from "nsh/base";
+import { formatTokens, phaseLabelZh } from "../lib/format";
 import {
-  controls,
   currentSession,
-  modelList,
-  runtimeCapabilities,
-  runtimeList,
-  selectedModel,
-  selectedRuntime,
-  selectModel,
-  selectRuntime,
+  currentSessionId,
+  enterNewChat,
+  isDark,
+  isRunning,
   sessionView,
+  setSearchOpen,
+  setSidebarOpen,
+  toggleColorScheme,
+  viewRuntime,
 } from "../store";
+import { Icon, LoaderDots, RuntimeBadge } from "./Icons";
+import { ModelPopover } from "./ModelPopover";
+import { ProjectPopover } from "./ProjectPopover";
 
-function Chip(props: { label: string; on: boolean }) {
-  return (
-    <View class={props.on ? "rounded-full bg-accent px-2 py-0.5" : "rounded-full border border-border px-2 py-0.5 opacity-60"}>
-      <Text class="text-xs text-accent-foreground">{`${props.on ? "✓" : "✗"} ${props.label}`}</Text>
-    </View>
-  );
-}
+function ContextRing() {
+  const ctx = () => sessionView().context;
+  const fraction = () => {
+    const c = ctx();
+    if (!c || c.tokens === null) return 0;
+    if (c.percent !== null) return Math.min(1, Math.max(0.02, c.percent / 100));
+    if (c.contextWindow && c.contextWindow > 0) return Math.min(1, Math.max(0.02, c.tokens / c.contextWindow));
+    return 0;
+  };
+  const label = () => {
+    const c = ctx();
+    if (!c || c.tokens === null) return "上下文用量";
+    const used = formatTokens(c.tokens);
+    const total = c.contextWindow ? formatTokens(c.contextWindow) : "—";
+    return `上下文 ${used} / ${total}`;
+  };
 
-function Pill(props: { label: string; selected: boolean; disabled?: boolean; testID: string; onPress: () => void }) {
   return (
-    <Button
-      testID={props.testID}
-      selected={props.selected}
-      disabled={props.disabled ?? false}
-      class={props.selected ? "rounded-md bg-primary px-2 py-1" : "rounded-md border border-border px-2 py-1 hover:bg-accent disabled:opacity-40"}
-      onPress={props.onPress}
-    >
-      <Text class={props.selected ? "text-xs text-primary-foreground" : "text-xs text-foreground"}>{props.label}</Text>
-    </Button>
+    <If when={ctx() !== null && ctx()?.tokens !== null}>
+      <View
+        testID="context-ring"
+        class="w-[22px] h-[22px] items-center justify-center"
+        tooltip={
+          <Tooltip class="rounded-[6px] bg-tooltip-bg px-2 py-1 shadow-overlay">
+            <Text class="text-[11.5px] text-tooltip-fg">{label()}</Text>
+          </Tooltip>
+        }
+      >
+        <Canvas
+          style={{ width: 22, height: 22 }}
+          draw={(cx) => {
+            const track = token("line-strong") as string;
+            const bar = token("ink-2") as string;
+            const r = 8;
+            const mid = 11;
+            cx.clearRect(0, 0, 22, 22);
+            cx.beginPath();
+            cx.arc(mid, mid, r, 0, Math.PI * 2);
+            cx.strokeStyle = track;
+            cx.lineWidth = 2.5;
+            cx.stroke();
+
+            const f = fraction();
+            if (f > 0) {
+              cx.beginPath();
+              cx.arc(mid, mid, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f);
+              cx.strokeStyle = bar;
+              cx.lineWidth = 2.5;
+              cx.lineCap = "round";
+              cx.stroke();
+            }
+          }}
+        />
+      </View>
+    </If>
   );
 }
 
 export function Header() {
-  const available = () => runtimeList().filter((r) => r.installation.kind === "available");
-  const unavailable = () => runtimeList().filter((r) => r.installation.kind !== "available");
-  const models = () => {
-    const list = modelList();
-    return list?.kind === "ok" ? list.models : [];
-  };
-  const status = () => {
+  const isCompact = () => windowSize().width < 768;
+  const hasSession = () => Boolean(currentSessionId());
+  const runLabel = () => {
     const s = sessionView().status;
-    return s.kind === "running" ? phaseLabel(s.phase) : "idle";
+    return s.kind === "running" ? phaseLabelZh(s.phase) : "运行中";
   };
+
   return (
-    <View class="gap-2 border-b border-border px-4 py-2">
-      <View class="flex-row flex-wrap items-center gap-1" testID="agent">
-        <Text class="w-14 text-xs text-muted-foreground">Agent</Text>
-        <Each of={available()} key={(r) => r.id}>
-          {(r) => (
-            <Pill
-              testID={`agent:${r().id}`}
-              label={r().brand.name}
-              selected={selectedRuntime() === r().id}
-              onPress={() => void selectRuntime(r().id)}
-            />
-          )}
-        </Each>
-        <If when={unavailable().length > 0}>
-          <Text class="text-xs text-muted-foreground">{`+${unavailable().length} not installed`}</Text>
-        </If>
-        <View class="flex-1" />
-        <Text class="text-xs text-muted-foreground" testID="session-status">
-          {currentSession() ? `${currentSession()?.runtime} · ${status()}` : ""}
+    <View
+      class={
+        hasSession()
+          ? "h-[52px] shrink-0 flex-row items-center gap-2.5 px-[18px] border-b border-line bg-surface"
+          : "h-[52px] shrink-0 flex-row items-center gap-2.5 px-[18px] bg-surface"
+      }
+    >
+      <If when={isCompact()}>
+        <Button
+          testID="sidebar-toggle"
+          class="w-7 h-7 rounded-[8px] items-center justify-center hover:bg-hover-2"
+          onPress={() => setSidebarOpen(true)}
+        >
+          <Icon name="menu" size={16} color="ink-2" />
+        </Button>
+      </If>
+
+      <If when={hasSession()}>
+        <RuntimeBadge runtimeId={viewRuntime()} />
+        <Text class="text-[13.5px] font-semibold text-ink line-clamp-1 max-w-[240px]" testID="header-title">
+          {currentSession()?.title ?? "新会话"}
         </Text>
-      </View>
-      <View class="flex-row flex-wrap items-center gap-1" testID="model">
-        <Text class="w-14 text-xs text-muted-foreground">Model</Text>
-        <Pill testID="model:default" label="Agent default" selected={selectedModel() === null} onPress={() => void selectModel(null)} />
-        <Each of={models()} key={(m) => m.id}>
-          {(m) => (
-            <Pill
-              testID={`model:${m().id}`}
-              label={m().displayName ?? m().id}
-              selected={selectedModel() === m().id}
-              disabled={m().disabled !== undefined}
-              onPress={() => void selectModel(m().id)}
-            />
-          )}
-        </Each>
-        <If when={modelList() && modelList()?.kind !== "ok"}>
-          <Text class="text-xs text-muted-foreground line-clamp-1">
-            {(() => {
-              const list = modelList();
-              return list?.kind === "unsupported" ? list.reason : list?.kind === "unauthenticated" ? "sign in to list models" : "";
-            })()}
-          </Text>
+        <If when={isRunning()}>
+          <View
+            testID="session-status"
+            class="h-[18px] px-1.5 rounded-[5px] bg-accent-tint flex-row items-center gap-1"
+          >
+            <LoaderDots size="sm" />
+            <Text class="text-[10.5px] font-semibold text-accent-ink">{runLabel()}</Text>
+          </View>
         </If>
-      </View>
-      <View class="flex-row flex-wrap gap-1">
-        <Chip label="steer" on={controls().steer} />
-        <Chip label="images" on={controls().images} />
-        <Chip label="withdraw" on={controls().withdraw} />
-        <If when={runtimeCapabilities()?.manualCompaction !== undefined}>
-          <Chip label="compaction" on={runtimeCapabilities()?.manualCompaction?.kind === "supported"} />
-        </If>
-        <If when={controls().durableQueue !== null}>
-          <Chip label="durable queue" on={controls().durableQueue === true} />
-        </If>
-      </View>
+      </If>
+
+      <View class="flex-1" />
+
+      {/* Desktop session metadata chips */}
+      <If when={!isCompact() && hasSession()}>
+        <ProjectPopover variant="chip" triggerTestID="header-cwd-btn" />
+        <ModelPopover
+          anchorId="header"
+          triggerTestID="header-model-btn"
+          variant="chip"
+          placement="bottom"
+          align="end"
+        />
+        <ContextRing />
+      </If>
+
+      {/* Quick actions: 新建会话 ⌘N / 搜索 ⌘K / 浅色深色切换 */}
+      <If when={!isCompact()}>
+        <Button
+          testID="header-new-session"
+          class="h-[26px] px-2 rounded-[8px] flex-row items-center gap-1.5 hover:bg-hover-2"
+          onPress={() => enterNewChat()}
+        >
+          <Icon name="plus" size={13} color="ink-2" />
+          <Text class="text-[12px] font-medium text-ink-2">新建会话</Text>
+          <Text class="text-[10.5px] text-ink-3">⌘N</Text>
+        </Button>
+        <Button
+          testID="header-search"
+          class="h-[26px] px-2 rounded-[8px] flex-row items-center gap-1.5 hover:bg-hover-2"
+          onPress={() => setSearchOpen(true)}
+        >
+          <Icon name="search" size={13} color="ink-2" />
+          <Text class="text-[12px] font-medium text-ink-2">搜索</Text>
+          <Text class="text-[10.5px] text-ink-3">⌘K</Text>
+        </Button>
+      </If>
+
+      <If when={isCompact()}>
+        <Button
+          testID="header-new-session"
+          class="w-7 h-7 rounded-[8px] items-center justify-center hover:bg-hover-2"
+          onPress={() => enterNewChat()}
+        >
+          <Icon name="plus" size={15} color="ink-2" />
+        </Button>
+        <Button
+          testID="header-search"
+          class="w-7 h-7 rounded-[8px] items-center justify-center hover:bg-hover-2"
+          onPress={() => setSearchOpen(true)}
+        >
+          <Icon name="search" size={15} color="ink-2" />
+        </Button>
+      </If>
+
+      <Button
+        testID="theme-toggle"
+        class="w-7 h-7 rounded-[8px] items-center justify-center hover:bg-hover-2"
+        onPress={() => toggleColorScheme()}
+        tooltip={
+          <Tooltip class="rounded-[6px] bg-tooltip-bg px-2 py-1 shadow-overlay">
+            <Text class="text-[11.5px] text-tooltip-fg">{isDark() ? "切换到浅色模式" : "切换到深色模式"}</Text>
+          </Tooltip>
+        }
+      >
+        <Icon name={isDark() ? "sun" : "moon"} size={15} color="ink-2" />
+      </Button>
     </View>
   );
 }
